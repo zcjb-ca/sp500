@@ -1,4 +1,4 @@
-name: Sync Universe to DB
+name: Generate Universe SQL Diff
 
 on:
   push:
@@ -9,12 +9,6 @@ on:
       - sp500_ticker_start_end.csv
       - sp500.csv
   workflow_dispatch:
-    inputs:
-      apply:
-        description: 'Apply DB changes (false = dry-run)'
-        required: false
-        default: false
-        type: boolean
 
 concurrency:
   group: sync-universe-db-${{ github.ref }}
@@ -35,38 +29,20 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Sync CSV universe into DB (push)
-        if: github.event_name == 'push'
-        run: python sync_universe_db.py --apply
+      - name: Generate SQL diff
+        run: python sync_universe_db.py
         env:
           DB_PATH: ${{ secrets.DB_PATH }}
           MOTHERDUCK_TOKEN: ${{ secrets.MOTHERDUCK_TOKEN }}
 
-      - name: Sync CSV universe into DB (manual)
-        if: github.event_name == 'workflow_dispatch'
-        run: |
-          if [ "${{ github.event.inputs.apply }}" = "true" ]; then
-            python sync_universe_db.py --apply
-          else
-            python sync_universe_db.py
-          fi
-        env:
-          DB_PATH: ${{ secrets.DB_PATH }}
-          MOTHERDUCK_TOKEN: ${{ secrets.MOTHERDUCK_TOKEN }}
-
-      - name: Read sync summary
+      - name: Upload SQL artifact
         if: always()
-        id: summary
-        uses: actions/github-script@v8
+        uses: actions/upload-artifact@v4
         with:
-          script: |
-            const fs = require('fs');
-            const path = 'SYNC_SUMMARY.txt';
-            let content = 'SYNC_SUMMARY.txt not found';
-            if (fs.existsSync(path)) {
-              content = fs.readFileSync(path, 'utf8').trimEnd();
-            }
-            core.setOutput('content', content);
+          name: universe-sql-diff-${{ github.run_id }}
+          path: |
+            sql/*.sql
+          if-no-files-found: error
 
       - name: Notify via Telegram
         if: always() && env.TELEGRAM_CHAT_ID != '' && env.TELEGRAM_BOT_TOKEN != ''
@@ -79,7 +55,6 @@ jobs:
           token:  ${{ env.TELEGRAM_BOT_TOKEN }}
           format: html
           message: |
-            ${{ job.status == 'success' && '✅' || '❌' }} <b>Universe DB Sync (${{ job.status }})</b>
+            ${{ job.status == 'success' && '✅' || '❌' }} <b>Universe SQL Diff (${{ job.status }})</b>
             <code>${{ github.sha }}</code>
-
-            <pre>${{ steps.summary.outputs.content }}</pre>
+            SQL artifact: <code>universe-sql-diff-${{ github.run_id }}</code>
