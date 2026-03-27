@@ -9,6 +9,12 @@ on:
       - sp500_ticker_start_end.csv
       - sp500.csv
   workflow_dispatch:
+    inputs:
+      apply:
+        description: 'Apply DB changes (false = dry-run)'
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
   group: sync-universe-db-${{ github.ref }}
@@ -29,8 +35,21 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Sync CSV universe into DB
+      - name: Sync CSV universe into DB (push)
+        if: github.event_name == 'push'
         run: python sync_universe_db.py --apply
+        env:
+          DB_PATH: ${{ secrets.DB_PATH }}
+          MOTHERDUCK_TOKEN: ${{ secrets.MOTHERDUCK_TOKEN }}
+
+      - name: Sync CSV universe into DB (manual)
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          if [ "${{ github.event.inputs.apply }}" = "true" ]; then
+            python sync_universe_db.py --apply
+          else
+            python sync_universe_db.py
+          fi
         env:
           DB_PATH: ${{ secrets.DB_PATH }}
           MOTHERDUCK_TOKEN: ${{ secrets.MOTHERDUCK_TOKEN }}
