@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          repository: zcjb-ca/sp500-data
+          repository: zcjb-ca/sp500
 
       - uses: actions/setup-python@v6
         with:
