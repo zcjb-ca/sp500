@@ -1,0 +1,147 @@
+name: Apply Universe SQL Diff
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'Run ID from Generate Universe SQL Diff workflow'
+        required: true
+        type: string
+      confirm_apply:
+        description: 'Type APPLY to execute SQL against DB'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: apply-universe-sql-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  apply_sql:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Require explicit confirmation
+        run: |
+          if [ "${{ github.event.inputs.confirm_apply }}" != "APPLY" ]; then
+            echo "confirm_apply must be exactly APPLY"
+            exit 1
+          fi
+
+      - name: Validate source run and artifact
+        id: validate
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const runIdRaw = '${{ github.event.inputs.run_id }}';
+            const runId = Number(runIdRaw);
+            if (!Number.isInteger(runId) || runId <= 0) {
+              core.setFailed(`Invalid run_id: ${runIdRaw}`);
+              return;
+            }
+
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+
+            const runResp = await github.rest.actions.getWorkflowRun({
+              owner,
+              repo,
+              run_id: runId,
+            });
+            const run = runResp.data;
+
+            if (run.conclusion !== 'success') {
+              core.setFailed(`Run ${runId} is not successful (status=${run.status}, conclusion=${run.conclusion})`);
+              return;
+            }
+
+            const expectedPath = '.github/workflows/sync-universe-db.yml';
+            if (run.path !== expectedPath) {
+              core.setFailed(`Run ${runId} is from ${run.path}, expected ${expectedPath}`);
+              return;
+            }
+
+            const artifactsResp = await github.rest.actions.listWorkflowRunArtifacts({
+              owner,
+              repo,
+              run_id: runId,
+              per_page: 100,
+            });
+
+            const expectedArtifact = `universe-sql-diff-${runId}`;
+            const artifact = artifactsResp.data.artifacts.find((a) => a.name === expectedArtifact);
+            if (!artifact) {
+              core.setFailed(`Artifact ${expectedArtifact} not found for run ${runId}`);
+              return;
+            }
+            if (artifact.expired) {
+              core.setFailed(`Artifact ${expectedArtifact} is expired`);
+              return;
+            }
+
+            core.info(`Validated run ${runId}, artifact ${expectedArtifact}`);
+            core.setOutput('artifact_name', expectedArtifact);
+            core.setOutput('run_id', String(runId));
+
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Download SQL artifact
+        uses: actions/download-artifact@v5
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ steps.validate.outputs.run_id }}
+          name: ${{ steps.validate.outputs.artifact_name }}
+          path: sql
+
+      - name: Apply SQL to DB
+        env:
+          DB_PATH: ${{ secrets.DB_PATH }}
+          MOTHERDUCK_TOKEN: ${{ secrets.MOTHERDUCK_TOKEN }}
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+
+          import duckdb
+
+          db_path = os.environ["DB_PATH"]
+          sql_path = Path("sql/universe_diff.sql")
+          sql_text = sql_path.read_text(encoding="utf-8")
+
+          con = duckdb.connect(db_path)
+          try:
+              con.execute(sql_text)
+          finally:
+              con.close()
+
+          print(f"Applied SQL from {sql_path} to DB")
+          PY
+
+      - name: Notify SQL apply via Telegram
+        if: always() && env.TELEGRAM_CHAT_ID != '' && env.TELEGRAM_BOT_TOKEN != ''
+        env:
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        uses: appleboy/telegram-action@master
+        with:
+          to:     ${{ env.TELEGRAM_CHAT_ID }}
+          token:  ${{ env.TELEGRAM_BOT_TOKEN }}
+          format: html
+          message: |
+            ${{ job.status == 'success' && '✅' || '❌' }} <b>Universe SQL Apply (${{ job.status }})</b>
+            <code>${{ github.sha }}</code>
+            Source run_id: <code>${{ github.event.inputs.run_id }}</code>
+            Triggered by: <code>${{ github.actor }}</code>

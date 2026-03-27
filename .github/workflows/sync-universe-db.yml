@@ -1,4 +1,4 @@
-name: Generate and Apply Universe SQL Diff
+name: Generate Universe SQL Diff
 
 on:
   push:
@@ -56,83 +56,4 @@ jobs:
           message: |
             ${{ job.status == 'success' && '✅' || '❌' }} <b>Universe SQL Generate (${{ job.status }})</b>
             <code>${{ github.sha }}</code>
-            Artifact: <code>universe-sql-diff-${{ github.run_id }}</code>
-
-  apply_sql:
-    needs: generate_sql
-    runs-on: ubuntu-latest
-    environment: prod-db-apply
-
-    steps:
-      - uses: actions/checkout@v6
-
-      - name: Verify run commit is latest on branch
-        run: |
-          BRANCH="${GITHUB_REF_NAME}"
-          LATEST_SHA="$(git ls-remote origin "refs/heads/${BRANCH}" | awk '{print $1}')"
-
-          if [ -z "${LATEST_SHA}" ]; then
-            echo "Failed to resolve latest SHA for branch ${BRANCH}"
-            exit 1
-          fi
-
-          if [ "${LATEST_SHA}" != "${GITHUB_SHA}" ]; then
-            echo "Stale run blocked: run sha=${GITHUB_SHA}, latest sha=${LATEST_SHA}"
-            exit 1
-          fi
-
-          echo "Run SHA matches latest branch HEAD: ${GITHUB_SHA}"
-
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.12'
-          cache: 'pip'
-
-      - name: Install dependencies
-        run: pip install -r requirements.txt
-
-      - name: Download SQL artifact
-        uses: actions/download-artifact@v5
-        with:
-          name: universe-sql-diff-${{ github.run_id }}
-          path: sql
-
-      - name: Apply SQL to DB
-        env:
-          DB_PATH: ${{ secrets.DB_PATH }}
-          MOTHERDUCK_TOKEN: ${{ secrets.MOTHERDUCK_TOKEN }}
-        run: |
-          python - <<'PY'
-          import os
-          from pathlib import Path
-
-          import duckdb
-
-          db_path = os.environ["DB_PATH"]
-          sql_path = Path("sql/universe_diff.sql")
-          sql_text = sql_path.read_text(encoding="utf-8")
-
-          con = duckdb.connect(db_path)
-          try:
-              con.execute(sql_text)
-          finally:
-              con.close()
-
-          print(f"Applied SQL from {sql_path} to DB")
-          PY
-
-      - name: Notify SQL apply via Telegram
-        if: always() && env.TELEGRAM_CHAT_ID != '' && env.TELEGRAM_BOT_TOKEN != ''
-        env:
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-        uses: appleboy/telegram-action@master
-        with:
-          to:     ${{ env.TELEGRAM_CHAT_ID }}
-          token:  ${{ env.TELEGRAM_BOT_TOKEN }}
-          format: html
-          message: |
-            ${{ job.status == 'success' && '✅' || '❌' }} <b>Universe SQL Apply (${{ job.status }})</b>
-            <code>${{ github.sha }}</code>
-            Environment: <code>prod-db-apply</code>
             Artifact: <code>universe-sql-diff-${{ github.run_id }}</code>
