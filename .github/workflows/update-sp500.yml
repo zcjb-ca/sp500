@@ -1,0 +1,66 @@
+name: Check S&P 500 Components
+
+on:
+  workflow_call:
+    secrets:
+      TELEGRAM_CHAT_ID:
+        required: true
+      TELEGRAM_BOT_TOKEN:
+        required: true
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: zcjb-ca/sp500-data
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Fetch and compare sp500.csv
+        run: python update_sp500.py
+
+      - name: Check for changes
+        id: changes
+        run: |
+          if git diff --quiet sp500.csv; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Read change summary
+        if: steps.changes.outputs.changed == 'true'
+        id: summary
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const fs = require('fs');
+            const path = 'CHANGES.txt';
+            if (!fs.existsSync(path)) {
+              core.setFailed('CHANGES.txt not found while changed=true');
+              return;
+            }
+            const content = fs.readFileSync(path, 'utf8').trimEnd();
+            core.setOutput('content', content);
+
+      - name: Notify via Telegram
+        if: steps.changes.outputs.changed == 'true'
+        uses: appleboy/telegram-action@master
+        with:
+          to:     ${{ secrets.TELEGRAM_CHAT_ID }}
+          token:  ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          format: html
+          message: |
+            🚨 <b>S&amp;P 500 成分股变动</b>
+
+            ${{ steps.summary.outputs.content }}

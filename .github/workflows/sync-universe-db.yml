@@ -1,0 +1,65 @@
+name: Sync Universe to DB
+
+on:
+  push:
+    branches:
+      - master
+      - main
+    paths:
+      - sp500_ticker_start_end.csv
+      - sp500.csv
+  workflow_dispatch:
+
+concurrency:
+  group: sync-universe-db-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: zcjb-ca/sp500-data
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Sync CSV universe into DB
+        run: python sync_universe_db.py --apply
+        env:
+          DB_PATH: ${{ secrets.DB_PATH }}
+          MOTHERDUCK_TOKEN: ${{ secrets.MOTHERDUCK_TOKEN }}
+
+      - name: Read sync summary
+        if: always()
+        id: summary
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const fs = require('fs');
+            const path = 'SYNC_SUMMARY.txt';
+            let content = 'SYNC_SUMMARY.txt not found';
+            if (fs.existsSync(path)) {
+              content = fs.readFileSync(path, 'utf8').trimEnd();
+            }
+            core.setOutput('content', content);
+
+      - name: Notify via Telegram
+        if: always() && secrets.TELEGRAM_CHAT_ID != '' && secrets.TELEGRAM_BOT_TOKEN != ''
+        uses: appleboy/telegram-action@master
+        with:
+          to:     ${{ secrets.TELEGRAM_CHAT_ID }}
+          token:  ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          format: html
+          message: |
+            ${{ job.status == 'success' && '✅' || '❌' }} <b>Universe DB Sync (${{ job.status }})</b>
+            <code>${{ github.sha }}</code>
+
+            <pre>${{ steps.summary.outputs.content }}</pre>
