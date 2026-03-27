@@ -9,6 +9,15 @@ on:
       - sp500_ticker_start_end.csv
       - sp500.csv
   workflow_dispatch:
+    inputs:
+      base_sha:
+        description: 'Base commit SHA (required for manual run)'
+        required: false
+        type: string
+      head_sha:
+        description: 'Head commit SHA (required for manual run)'
+        required: false
+        type: string
 
 concurrency:
   group: sync-universe-db-${{ github.ref }}
@@ -20,6 +29,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
 
       - uses: actions/setup-python@v6
         with:
@@ -29,8 +40,25 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
+      - name: Resolve base/head SHA
+        id: refs
+        run: |
+          BASE="${{ github.event.before }}"
+          HEAD="${{ github.sha }}"
+
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            BASE="${{ github.event.inputs.base_sha }}"
+            HEAD="${{ github.event.inputs.head_sha }}"
+          fi
+
+          echo "base=${BASE}" >> "$GITHUB_OUTPUT"
+          echo "head=${HEAD}" >> "$GITHUB_OUTPUT"
+
       - name: Sync CSV universe into DB
-        run: python sync_universe_db.py --apply
+        run: |
+          python sync_universe_db.py --apply \
+            --base-sha "${{ steps.refs.outputs.base }}" \
+            --head-sha "${{ steps.refs.outputs.head }}"
         env:
           DB_PATH: ${{ secrets.DB_PATH }}
           MOTHERDUCK_TOKEN: ${{ secrets.MOTHERDUCK_TOKEN }}
