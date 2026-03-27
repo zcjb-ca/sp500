@@ -20,8 +20,6 @@ jobs:
 
     steps:
       - uses: actions/checkout@v6
-        with:
-          repository: zcjb-ca/sp500-data
 
       - uses: actions/setup-python@v6
         with:
@@ -52,11 +50,14 @@ jobs:
             core.setOutput('content', content);
 
       - name: Notify via Telegram
-        if: always() && secrets.TELEGRAM_CHAT_ID != '' && secrets.TELEGRAM_BOT_TOKEN != ''
+        if: always() && env.TELEGRAM_CHAT_ID != '' && env.TELEGRAM_BOT_TOKEN != ''
+        env:
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
         uses: appleboy/telegram-action@master
         with:
-          to:     ${{ secrets.TELEGRAM_CHAT_ID }}
-          token:  ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          to:     ${{ env.TELEGRAM_CHAT_ID }}
+          token:  ${{ env.TELEGRAM_BOT_TOKEN }}
           format: html
           message: |
             ${{ job.status == 'success' && '✅' || '❌' }} <b>Universe DB Sync (${{ job.status }})</b>
